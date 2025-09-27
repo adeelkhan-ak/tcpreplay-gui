@@ -69,6 +69,12 @@ type ReplayStatus struct {
 //go:embed static
 var staticFiles embed.FS
 
+// WebSocket client wrapper with mutex for safe concurrent writes
+type WSClient struct {
+	conn  *websocket.Conn
+	mutex sync.Mutex
+}
+
 // Global variables
 var (
 	upgrader = websocket.Upgrader{
@@ -80,7 +86,7 @@ var (
 	replayProcess *exec.Cmd
 	replayMutex   sync.RWMutex
 	replayStatus  ReplayStatus
-	wsClients     = make(map[*websocket.Conn]bool)
+	wsClients     = make(map[*WSClient]bool)
 	wsMutex       sync.RWMutex
 	
 	pcapDirectory = "/var/pcaps" // Default PCAP directory
@@ -454,13 +460,16 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	defer conn.Close()
 	
+	// Create WSClient wrapper
+	client := &WSClient{conn: conn}
+	
 	wsMutex.Lock()
-	wsClients[conn] = true
+	wsClients[client] = true
 	wsMutex.Unlock()
 	
 	defer func() {
 		wsMutex.Lock()
-		delete(wsClients, conn)
+		delete(wsClients, client)
 		wsMutex.Unlock()
 	}()
 	
@@ -469,10 +478,12 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	status := replayStatus
 	replayMutex.RUnlock()
 	
-	conn.WriteJSON(map[string]interface{}{
+	client.mutex.Lock()
+	client.conn.WriteJSON(map[string]interface{}{
 		"type":   "status",
 		"status": status,
 	})
+	client.mutex.Unlock()
 	
 	// Keep connection alive
 	for {
@@ -499,14 +510,35 @@ func streamOutput(pipe io.ReadCloser, source string) {
 
 func broadcastMessage(message map[string]interface{}) {
 	wsMutex.RLock()
-	defer wsMutex.RUnlock()
-	
+	// Create a copy of clients to avoid holding the lock during writes
+	var clients []*WSClient
 	for client := range wsClients {
-		err := client.WriteJSON(message)
+		clients = append(clients, client)
+	}
+	wsMutex.RUnlock()
+	
+	// Create a list of clients to remove
+	var clientsToRemove []*WSClient
+	
+	// Send message to each client with individual mutex protection
+	for _, client := range clients {
+		client.mutex.Lock()
+		err := client.conn.WriteJSON(message)
+		client.mutex.Unlock()
+		
 		if err != nil {
-			client.Close()
+			clientsToRemove = append(clientsToRemove, client)
+		}
+	}
+	
+	// Remove failed clients
+	if len(clientsToRemove) > 0 {
+		wsMutex.Lock()
+		for _, client := range clientsToRemove {
+			client.conn.Close()
 			delete(wsClients, client)
 		}
+		wsMutex.Unlock()
 	}
 }
 
