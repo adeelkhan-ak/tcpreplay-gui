@@ -2,17 +2,18 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ type ReplayStatus struct {
 	StartTime string `json:"start_time,omitempty"`
 }
 
+//go:embed static
+var staticFiles embed.FS
+
 // Global variables
 var (
 	upgrader = websocket.Upgrader{
@@ -80,9 +84,15 @@ var (
 	wsMutex       sync.RWMutex
 	
 	pcapDirectory = "/var/pcaps" // Default PCAP directory
+	configManager *ConfigManager
+	cmdBuilder    *TcpreplayCommandBuilder
 )
 
 func main() {
+	// Initialize managers
+	configManager = NewConfigManager("configs")
+	cmdBuilder = NewTcpreplayCommandBuilder()
+	
 	// Create pcap directory if it doesn't exist
 	if err := os.MkdirAll(pcapDirectory, 0755); err != nil {
 		log.Printf("Warning: Could not create pcap directory %s: %v", pcapDirectory, err)
@@ -90,8 +100,9 @@ func main() {
 
 	r := mux.NewRouter()
 	
-	// Static files
-	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.Dir("./static/"))))
+	// Static files - using embedded files
+	staticFS, _ := fs.Sub(staticFiles, "static")
+	r.PathPrefix("/static/").Handler(http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 	
 	// API routes
 	api := r.PathPrefix("/api").Subrouter()
@@ -118,7 +129,13 @@ func main() {
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
-	http.ServeFile(w, r, "./static/index.html")
+	data, err := staticFiles.ReadFile("static/index.html")
+	if err != nil {
+		http.Error(w, "File not found", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html")
+	w.Write(data)
 }
 
 func getNetworkInterfaces(w http.ResponseWriter, r *http.Request) {
@@ -159,15 +176,20 @@ func getNetworkInterfaces(w http.ResponseWriter, r *http.Request) {
 func getPcapFiles(w http.ResponseWriter, r *http.Request) {
 	var pcapFiles []PcapFile
 	
-	err := filepath.Walk(pcapDirectory, func(path string, info os.FileInfo, err error) error {
+	err := filepath.WalkDir(pcapDirectory, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // Skip files with errors
 		}
 		
-		if !info.IsDir() && strings.HasSuffix(strings.ToLower(info.Name()), ".pcap") {
+		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".pcap") {
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			
 			relPath, _ := filepath.Rel(pcapDirectory, path)
 			pcapFiles = append(pcapFiles, PcapFile{
-				Name:     info.Name(),
+				Name:     d.Name(),
 				Path:     relPath,
 				Size:     info.Size(),
 				Modified: info.ModTime(),
@@ -229,37 +251,16 @@ func uploadPcapFile(w http.ResponseWriter, r *http.Request) {
 func saveConfig(w http.ResponseWriter, r *http.Request) {
 	var config TcpreplayConfig
 	if err := json.NewDecoder(r.Body).Decode(&config); err != nil {
-		http.Error(w, "Invalid JSON", http.StatusBadRequest)
+		http.Error(w, "Invalid JSON: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 	
-	if config.Name == "" {
-		http.Error(w, "Configuration name is required", http.StatusBadRequest)
-		return
-	}
-	
-	// Validate configuration
-	if err := validateConfig(&config); err != nil {
+	if err := configManager.Save(&config); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	
-	configPath := filepath.Join("configs", config.Name+".json")
-	file, err := os.Create(configPath)
-	if err != nil {
-		http.Error(w, "Failed to save configuration", http.StatusInternalServerError)
-		return
-	}
-	defer file.Close()
-	
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(config); err != nil {
-		http.Error(w, "Failed to encode configuration", http.StatusInternalServerError)
-		return
-	}
-	
-	w.WriteHeader(http.StatusOK)
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"message": "Configuration saved successfully"})
 }
 
@@ -267,17 +268,9 @@ func loadConfig(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	name := vars["name"]
 	
-	configPath := filepath.Join("configs", name+".json")
-	file, err := os.Open(configPath)
+	config, err := configManager.Load(name)
 	if err != nil {
-		http.Error(w, "Configuration not found", http.StatusNotFound)
-		return
-	}
-	defer file.Close()
-	
-	var config TcpreplayConfig
-	if err := json.NewDecoder(file).Decode(&config); err != nil {
-		http.Error(w, "Failed to decode configuration", http.StatusInternalServerError)
+		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
 	
@@ -286,21 +279,10 @@ func loadConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func listConfigs(w http.ResponseWriter, r *http.Request) {
-	var configs []string
-	
-	files, err := ioutil.ReadDir("configs")
+	configs, err := configManager.List()
 	if err != nil {
-		// If configs directory doesn't exist, return empty list
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(configs)
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
-	}
-	
-	for _, file := range files {
-		if !file.IsDir() && strings.HasSuffix(file.Name(), ".json") {
-			name := strings.TrimSuffix(file.Name(), ".json")
-			configs = append(configs, name)
-		}
 	}
 	
 	w.Header().Set("Content-Type", "application/json")
@@ -322,42 +304,45 @@ func startReplay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	
-	// Validate configuration
-	if err := validateConfig(&config); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	
-	// Build tcpreplay command
-	args, err := buildTcpreplayCommand(&config)
+	// Build and validate tcpreplay command
+	cmdName, args, err := cmdBuilder.BuildCommand(&config)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	
-	// Determine which command to use
-	cmdName := "tcpreplay"
-	if config.SrcIPMap != "" || config.DstIPMap != "" || config.SrcMAC != "" || config.DstMAC != "" {
-		cmdName = "tcpreplay-edit"
+	if err := cmdBuilder.ValidateCommand(cmdName, args); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	
-	// Start the process
-	replayProcess = exec.Command(cmdName, args...)
+	// Log command description
+	cmdDesc := cmdBuilder.GetCommandDescription(cmdName, args)
+	log.Printf("Starting tcpreplay with configuration:\n%s", cmdDesc)
+	
+	// Create context for process management
+	ctx, cancel := context.WithCancel(context.Background())
+	
+	// Start the process with context
+	replayProcess = exec.CommandContext(ctx, cmdName, args...)
 	
 	// Create pipes for stdout and stderr
 	stdout, err := replayProcess.StdoutPipe()
 	if err != nil {
+		cancel()
 		http.Error(w, "Failed to create stdout pipe", http.StatusInternalServerError)
 		return
 	}
 	
 	stderr, err := replayProcess.StderrPipe()
 	if err != nil {
+		cancel()
 		http.Error(w, "Failed to create stderr pipe", http.StatusInternalServerError)
 		return
 	}
 	
 	if err := replayProcess.Start(); err != nil {
+		cancel()
 		http.Error(w, fmt.Sprintf("Failed to start tcpreplay: %v", err), http.StatusInternalServerError)
 		return
 	}
@@ -391,10 +376,11 @@ func startReplay(w http.ResponseWriter, r *http.Request) {
 		})
 	}()
 	
-	w.WriteHeader(http.StatusOK)
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"message": "Replay started successfully",
 		"status":  replayStatus,
+		"command": cmdBuilder.GetCommandDescription(cmdName, args),
 	})
 }
 
@@ -524,109 +510,3 @@ func broadcastMessage(message map[string]interface{}) {
 	}
 }
 
-func validateConfig(config *TcpreplayConfig) error {
-	// Check if pcap file exists
-	pcapPath := filepath.Join(pcapDirectory, config.PcapFile)
-	if _, err := os.Stat(pcapPath); os.IsNotExist(err) {
-		return fmt.Errorf("PCAP file not found: %s", config.PcapFile)
-	}
-	
-	// Validate interface
-	if config.Interface1 == "" {
-		return fmt.Errorf("Primary interface is required")
-	}
-	
-	// Validate speed settings
-	if config.SpeedMode != "" {
-		switch config.SpeedMode {
-		case "mbps", "pps", "multiplier":
-			if config.SpeedValue == "" {
-				return fmt.Errorf("Speed value is required for %s mode", config.SpeedMode)
-			}
-		case "topspeed":
-			// No value needed
-		default:
-			return fmt.Errorf("Invalid speed mode: %s", config.SpeedMode)
-		}
-	}
-	
-	// Validate dual file requirements
-	if config.DualFile && config.Interface2 == "" {
-		return fmt.Errorf("Second interface is required for dual file mode")
-	}
-	
-	return nil
-}
-
-func buildTcpreplayCommand(config *TcpreplayConfig) ([]string, error) {
-	var args []string
-	
-	// Interface settings
-	args = append(args, "-i", config.Interface1)
-	if config.Interface2 != "" {
-		args = append(args, "-I", config.Interface2)
-	}
-	
-	// Speed settings
-	switch config.SpeedMode {
-	case "mbps":
-		args = append(args, "-M", config.SpeedValue)
-	case "pps":
-		args = append(args, "-p", config.SpeedValue)
-	case "multiplier":
-		args = append(args, "-x", config.SpeedValue)
-	case "topspeed":
-		args = append(args, "-t")
-	}
-	
-	// Loop settings
-	if config.Loop > 0 {
-		args = append(args, "-l", strconv.Itoa(config.Loop))
-		if config.LoopDelay > 0 {
-			args = append(args, "--loopdelay-ms", strconv.Itoa(config.LoopDelay))
-		}
-	}
-	
-	// Other options
-	if config.DualFile {
-		args = append(args, "--dualfile")
-	}
-	if config.OneAtATime {
-		args = append(args, "--oneatatime")
-	}
-	if config.Limit > 0 {
-		args = append(args, "-L", strconv.Itoa(config.Limit))
-	}
-	if config.Duration > 0 {
-		args = append(args, "--duration", strconv.Itoa(config.Duration))
-	}
-	if config.Stats > 0 {
-		args = append(args, "--stats", strconv.Itoa(config.Stats))
-	}
-	if config.Verbose {
-		args = append(args, "-v")
-	}
-	if config.PreloadPcap {
-		args = append(args, "-K")
-	}
-	
-	// Advanced editing options (only for tcpreplay-edit)
-	if config.SrcIPMap != "" {
-		args = append(args, "--srcipmap", config.SrcIPMap)
-	}
-	if config.DstIPMap != "" {
-		args = append(args, "--dstipmap", config.DstIPMap)
-	}
-	if config.SrcMAC != "" {
-		args = append(args, "--enet-smac", config.SrcMAC)
-	}
-	if config.DstMAC != "" {
-		args = append(args, "--enet-dmac", config.DstMAC)
-	}
-	
-	// Add pcap file path
-	pcapPath := filepath.Join(pcapDirectory, config.PcapFile)
-	args = append(args, pcapPath)
-	
-	return args, nil
-}
