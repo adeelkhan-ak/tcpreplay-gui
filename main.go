@@ -2,17 +2,16 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
+	"io"
+	"io/ioutil"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,20 +159,15 @@ func getNetworkInterfaces(w http.ResponseWriter, r *http.Request) {
 func getPcapFiles(w http.ResponseWriter, r *http.Request) {
 	var pcapFiles []PcapFile
 	
-	err := filepath.WalkDir(pcapDirectory, func(path string, d fs.DirEntry, err error) error {
+	err := filepath.Walk(pcapDirectory, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil // Skip files with errors
 		}
 		
-		if !d.IsDir() && strings.HasSuffix(strings.ToLower(d.Name()), ".pcap") {
-			info, err := d.Info()
-			if err != nil {
-				return nil
-			}
-			
+		if !info.IsDir() && strings.HasSuffix(strings.ToLower(info.Name()), ".pcap") {
 			relPath, _ := filepath.Rel(pcapDirectory, path)
 			pcapFiles = append(pcapFiles, PcapFile{
-				Name:     d.Name(),
+				Name:     info.Name(),
 				Path:     relPath,
 				Size:     info.Size(),
 				Modified: info.ModTime(),
@@ -294,7 +288,7 @@ func loadConfig(w http.ResponseWriter, r *http.Request) {
 func listConfigs(w http.ResponseWriter, r *http.Request) {
 	var configs []string
 	
-	files, err := os.ReadDir("configs")
+	files, err := ioutil.ReadDir("configs")
 	if err != nil {
 		// If configs directory doesn't exist, return empty list
 		w.Header().Set("Content-Type", "application/json")
@@ -503,7 +497,8 @@ func handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func streamOutput(pipe *os.File, source string) {
+func streamOutput(pipe io.ReadCloser, source string) {
+	defer pipe.Close()
 	scanner := bufio.NewScanner(pipe)
 	for scanner.Scan() {
 		line := scanner.Text()
