@@ -26,28 +26,44 @@ A modern, web-based graphical user interface for tcpreplay, making network traff
 ## Installation
 
 ### Prerequisites
-- Go 1.21 or later
+- Go 1.21.3 or later
 - tcpreplay and tcpreplay-edit installed on the system
 - Network interfaces available for traffic replay
+- Root privileges for network interface access
 
-### Setup
+### Quick Start
 1. Clone or download the project
-2. Install Go dependencies:
+2. Run the demo script (recommended):
+   ```bash
+   sudo ./demo.sh
+   ```
+   This will automatically set up everything and start the server.
+
+### Manual Setup
+1. Install Go dependencies:
    ```bash
    go mod tidy
    ```
-3. Create the PCAP directory:
+2. Create the PCAP directory:
    ```bash
    sudo mkdir -p /var/pcaps
    sudo chmod 755 /var/pcaps
    ```
-4. Build and run the application:
+3. Build and run the application:
    ```bash
    go build -o tcpreplay-gui
    sudo ./tcpreplay-gui
    ```
 
 The application will start on port 8080. Access it via http://localhost:8080
+
+### Modern Go Features
+This application uses the latest Go 1.21.3 features:
+- **Embedded Static Files**: All frontend assets are embedded in the binary using `go:embed`
+- **Context-based Process Management**: Proper cancellation and timeout handling
+- **Modern Error Handling**: Wrapped errors with detailed context
+- **Modular Architecture**: Separate modules for configuration and command building
+- **Enhanced Validation**: Comprehensive input validation with detailed error messages
 
 ## Usage
 
@@ -97,14 +113,18 @@ The application will start on port 8080. Access it via http://localhost:8080
 
 ```
 tcpreplay-gui/
-├── main.go              # Main Go application
+├── main.go              # Main Go application with embedded static files
+├── config.go            # Configuration management module
+├── tcpreplay.go         # TCPreplay command builder module
 ├── go.mod               # Go module definition
-├── static/              # Frontend assets
+├── go.sum               # Go module checksums
+├── demo.sh              # Demo script for quick setup
+├── static/              # Frontend assets (embedded in binary)
 │   ├── index.html       # Main HTML interface
 │   ├── css/
-│   │   └── style.css    # Stylesheet
+│   │   └── style.css    # Modern responsive stylesheet
 │   └── js/
-│       └── app.js       # JavaScript application
+│       └── app.js       # JavaScript application with WebSocket support
 ├── configs/             # Saved configurations (created at runtime)
 ├── pcaps/               # Local PCAP files (optional)
 └── README.md           # This file
