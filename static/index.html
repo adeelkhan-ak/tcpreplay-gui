@@ -9,14 +9,14 @@
 <body>
     <div class="container">
         <header>
-            <h1>🚀 TCPreplay GUI</h1>
-            <p>Web-based interface for network traffic replay</p>
+            <h1>TCPreplay Control Center</h1>
+            <p>Network traffic replay and analysis platform</p>
         </header>
 
         <div class="main-content">
             <!-- Status Panel -->
             <div class="panel status-panel">
-                <h2>📊 Status</h2>
+                <h2>System Status</h2>
                 <div class="status-info">
                     <div class="status-item">
                         <span class="label">Status:</span>
@@ -32,41 +32,51 @@
                     </div>
                 </div>
                 <div class="control-buttons">
-                    <button id="start-btn" class="btn btn-success">▶️ Start</button>
-                    <button id="stop-btn" class="btn btn-danger" disabled>⏹️ Stop</button>
-                    <button id="pause-btn" class="btn btn-warning" disabled>⏸️ Pause</button>
+                    <button id="start-btn" class="btn btn-success">Start</button>
+                    <button id="stop-btn" class="btn btn-danger" disabled>Stop</button>
+                    <button id="pause-btn" class="btn btn-warning" disabled>Pause</button>
                 </div>
+            </div>
+
+            <!-- Main Panel -->
+            <div class="panel main-panel">
+                <h2>Live Output</h2>
+                <div class="log-controls">
+                    <button id="clear-logs" class="btn btn-secondary">Clear</button>
+                    <button id="auto-scroll" class="btn btn-secondary active">Auto-scroll</button>
+                </div>
+                <div id="log-output" class="log-output"></div>
             </div>
 
             <!-- Configuration Panel -->
             <div class="panel config-panel">
-                <h2>⚙️ Configuration</h2>
+                <h2>Configuration</h2>
                 
                 <!-- PCAP File Selection -->
                 <div class="form-group">
-                    <label for="pcap-select">📁 PCAP File:</label>
+                    <label for="pcap-select">PCAP File</label>
                     <div class="file-selection">
                         <select id="pcap-select" class="form-control">
                             <option value="">Select a PCAP file...</option>
                         </select>
-                        <button id="refresh-pcaps" class="btn btn-secondary">🔄</button>
+                        <button id="refresh-pcaps" class="btn btn-secondary">Refresh</button>
                     </div>
                     <div class="upload-section">
                         <input type="file" id="pcap-upload" accept=".pcap" style="display: none;">
-                        <button id="upload-btn" class="btn btn-secondary">📤 Upload PCAP</button>
+                        <button id="upload-btn" class="btn btn-secondary">Upload PCAP</button>
                     </div>
                 </div>
 
                 <!-- Network Interface -->
                 <div class="form-group">
-                    <label for="interface1">🌐 Primary Interface:</label>
+                    <label for="interface1">Primary Interface</label>
                     <select id="interface1" class="form-control">
                         <option value="">Select interface...</option>
                     </select>
                 </div>
 
                 <div class="form-group">
-                    <label for="interface2">🌐 Secondary Interface (optional):</label>
+                    <label for="interface2">Secondary Interface (optional)</label>
                     <select id="interface2" class="form-control">
                         <option value="">Select interface...</option>
                     </select>
@@ -74,7 +84,7 @@
 
                 <!-- Speed Control -->
                 <div class="form-group">
-                    <label>🚄 Speed Control:</label>
+                    <label>Speed Control</label>
                     <div class="speed-controls">
                         <div class="radio-group">
                             <input type="radio" id="speed-original" name="speed-mode" value="" checked>
@@ -104,19 +114,19 @@
 
                 <!-- Loop Settings -->
                 <div class="form-group">
-                    <label for="loop-count">🔄 Loop Count:</label>
+                    <label for="loop-count">Loop Count</label>
                     <input type="number" id="loop-count" class="form-control" min="0" value="1">
                     <small>0 = infinite loop</small>
                 </div>
 
                 <div class="form-group">
-                    <label for="loop-delay">⏱️ Loop Delay (ms):</label>
+                    <label for="loop-delay">Loop Delay (ms)</label>
                     <input type="number" id="loop-delay" class="form-control" min="0" value="0">
                 </div>
 
                 <!-- Advanced Options -->
                 <div class="advanced-section">
-                    <h3>🔧 Advanced Options</h3>
+                    <h3>Advanced Options</h3>
                     
                     <div class="form-group">
                         <input type="checkbox" id="dual-file">
@@ -139,22 +149,22 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="packet-limit">📦 Packet Limit:</label>
+                        <label for="packet-limit">Packet Limit</label>
                         <input type="number" id="packet-limit" class="form-control" min="1">
                     </div>
 
                     <div class="form-group">
-                        <label for="duration-limit">⏰ Duration Limit (seconds):</label>
+                        <label for="duration-limit">Duration Limit (seconds)</label>
                         <input type="number" id="duration-limit" class="form-control" min="1">
                     </div>
 
                     <div class="form-group">
-                        <label for="stats-interval">📈 Stats Interval (seconds):</label>
+                        <label for="stats-interval">Stats Interval (seconds)</label>
                         <input type="number" id="stats-interval" class="form-control" min="0" value="1">
                     </div>
 
                     <!-- IP/MAC Editing -->
-                    <h4>🔄 IP/MAC Editing</h4>
+                    <h4>IP/MAC Editing</h4>
                     <div class="form-group">
                         <label for="src-ip-map">Source IP Mapping:</label>
                         <input type="text" id="src-ip-map" class="form-control" placeholder="e.g., 192.168.1.0/24:10.0.0.0/24">
@@ -178,29 +188,34 @@
 
                 <!-- Configuration Management -->
                 <div class="config-management">
-                    <h3>💾 Configuration Management</h3>
+                    <h3>Configuration Management</h3>
                     <div class="form-group">
-                        <label for="config-name">Configuration Name:</label>
+                        <label for="config-name">Configuration Name</label>
                         <input type="text" id="config-name" class="form-control" placeholder="Enter configuration name">
                     </div>
                     <div class="config-buttons">
-                        <button id="save-config" class="btn btn-primary">💾 Save Config</button>
+                        <button id="save-config" class="btn btn-primary">Save Config</button>
                         <select id="load-config" class="form-control">
                             <option value="">Load saved config...</option>
                         </select>
-                        <button id="refresh-configs" class="btn btn-secondary">🔄</button>
+                        <button id="refresh-configs" class="btn btn-secondary">Refresh</button>
                     </div>
                 </div>
             </div>
 
-            <!-- Log Panel -->
+            <!-- Log Panel (smaller secondary log) -->
             <div class="panel log-panel">
-                <h2>📝 Live Logs</h2>
-                <div class="log-controls">
-                    <button id="clear-logs" class="btn btn-secondary">🗑️ Clear</button>
-                    <button id="auto-scroll" class="btn btn-secondary active">📜 Auto-scroll</button>
+                <h2>Process Monitor</h2>
+                <div class="status-info">
+                    <div class="status-item">
+                        <span class="label">Active Processes:</span>
+                        <span class="status-value">0</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="label">Last Command:</span>
+                        <span class="status-value">None</span>
+                    </div>
                 </div>
-                <div id="log-output" class="log-output"></div>
             </div>
         </div>
     </div>
